@@ -1,0 +1,257 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  name      String?
+  role      String   @default("USER") // Enum: USER, ADMIN, HR
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  employee  Employee?
+}
+
+model Employee {
+  id             String    @id @default(uuid())
+  employeeNo     String    @unique
+  firstName      String
+  lastName       String
+  middleName     String?
+  departmentId   String?
+  position       String?
+  dateHired      DateTime
+  basicSalary    Decimal
+  userId         String?   @unique
+  
+  // Device IDs
+  deviceUserId   String?   @unique // The UserID on the ZKTeco device
+  cardNo         String?
+  pin            String?
+
+  // Personal Info
+  photo          String?   // URL to stored image
+  birthDate      DateTime?
+  sex            String?   // Male, Female
+  civilStatus    String?   // Single, Married, etc.
+  address        String?
+  contactNumber  String?
+
+  // HR & Employment
+  employmentType String @default("REGULAR") // Enum: REGULAR, PROBATIONARY, CONTRACTUAL, PART_TIME, INTERN
+  shiftStart     String?   @default("08:00") // HH:mm (Override)
+  shiftEnd       String?   @default("17:00") // HH:mm (Override)
+  
+  // Config Relations
+  companyId        String?
+  workScheduleId   String?
+  payrollProfileId String?
+  overtimeProfileId String?
+  
+  leaveCredits   String?     // JSON String: { vacation: 10, sick: 10 }
+
+  // Payroll Info
+  rateType       String  @default("MONTHLY") // Enum: DAILY, MONTHLY, HOURLY
+  allowance      Decimal   @default(0)
+  
+  // Government IDs
+  sssNo          String?
+  philHealthNo   String?
+  pagIbigNo      String?
+  tinNo          String?
+
+  company        Company?       @relation(fields: [companyId], references: [id])
+  workSchedule   WorkSchedule?  @relation(fields: [workScheduleId], references: [id])
+  payrollProfile PayrollProfile? @relation(fields: [payrollProfileId], references: [id])
+  overtimeProfile OvertimeProfile? @relation(fields: [overtimeProfileId], references: [id])
+  
+  user           User?     @relation(fields: [userId], references: [id])
+  department     Department? @relation(fields: [departmentId], references: [id])
+  
+  attendanceLogs AttendanceLog[]
+  timeEntries    TimeEntry[]
+  payrolls       Payroll[]
+  requests       Request[]
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+
+
+model Department {
+  id        String     @id @default(uuid())
+  name      String
+  companyId String?
+  company   Company?   @relation(fields: [companyId], references: [id])
+  employees Employee[]
+
+  @@unique([name, companyId])
+}
+
+model Company {
+  id        String     @id @default(uuid())
+  name      String
+  address   String?
+  employees Employee[]
+  departments Department[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model WorkSchedule {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  startTime String     // HH:mm
+  endTime   String     // HH:mm
+  days      String     // e.g., "Mon,Tue,Wed,Thu,Fri"
+  employees Employee[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model PayrollProfile {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  rateType  String     @default("MONTHLY") // Enum: DAILY, MONTHLY, HOURLY
+  basicRate Decimal
+  allowances String?     // JSON String: [{ name: "Rice", amount: 1000 }]
+  employees Employee[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model OvertimeProfile {
+  id                String     @id @default(uuid())
+  name              String     @unique
+  regularMultiplier Float      @default(1.25)
+  restDayMultiplier Float      @default(1.30)
+  holidayMultiplier Float      @default(2.00)
+  employees         Employee[]
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+}
+
+
+model Device {
+  id          String   @id @default(uuid())
+  name        String
+  sn          String   @unique // Serial Number
+  ipAddress   String?
+  port        Int      @default(4370)
+  status      String   @default("OFFLINE") // ONLINE, OFFLINE
+  lastSeen    DateTime?
+  
+  commands    DeviceCommand[]
+  logs        AttendanceLog[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model DeviceCommand {
+  id          String   @id @default(uuid())
+  deviceId    String
+  command     String   // C:DATA UPDATE USERINFO ...
+  status      String   @default("PENDING") // PENDING, SENT, COMPLETED, FAILED
+  payload     String?  // Original data payload
+  createdAt   DateTime @default(now())
+  executedAt  DateTime?
+
+  device      Device   @relation(fields: [deviceId], references: [id])
+}
+
+model AttendanceLog {
+  id          String   @id @default(uuid())
+  employeeId  String?
+  deviceUserId String? // Raw user ID from device
+  deviceId    String?  // Which device sent this
+  timestamp   DateTime
+  type        String?  // Check-in, Check-out, Break-out, Break-in
+  state       Int?     // Device state code
+  raw         String?  // Full raw payload for debug
+  createdAt   DateTime @default(now())
+  
+  employee    Employee? @relation(fields: [employeeId], references: [id])
+  device      Device?   @relation(fields: [deviceId], references: [id])
+}
+
+model TimeEntry {
+  id          String   @id @default(uuid())
+  employeeId  String
+  date        DateTime // The specific work date
+  timeIn      DateTime?
+  timeOut     DateTime?
+  
+  // Computed values
+  lateMinutes        Int      @default(0)
+  undertimeMinutes   Int      @default(0)
+  overtimeMinutes    Int      @default(0)
+  nightDiffMinutes   Int      @default(0)
+  
+  status      String   @default("ABSENT") // Enum: PRESENT, ABSENT, LATE, ON_LEAVE, REST_DAY
+  isRestDay   Boolean @default(false)
+  
+  employee    Employee @relation(fields: [employeeId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([employeeId, date])
+}
+
+model Payroll {
+  id              String   @id @default(uuid())
+  employeeId      String
+  periodStart     DateTime
+  periodEnd       DateTime
+  
+  // Earnings
+  basicPay        Decimal
+  overtimePay     Decimal
+  nightDiffPay    Decimal
+  holidayPay      Decimal
+  allowances      Decimal
+  
+  // Deductions
+  sss             Decimal
+  philhealth      Decimal
+  pagibig         Decimal
+  tax             Decimal
+  lateDeduction   Decimal
+  otherDeductions Decimal
+  
+  netPay          Decimal
+  status          String   @default("DRAFT") // Enum: DRAFT, REVIEWED, APPROVED, PAID
+  
+  employee        Employee @relation(fields: [employeeId], references: [id])
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model Request {
+  id          String        @id @default(uuid())
+  employeeId  String
+  type        String        // Enum: LEAVE, OVERTIME, OFFICIAL_BUSINESS, CHANGE_SCHEDULE
+  startDate   DateTime
+  endDate     DateTime
+  reason      String
+  status      String   @default("PENDING") // Enum: PENDING, APPROVED, REJECTED, CANCELLED
+  approvedBy  String?
+  
+  employee    Employee @relation(fields: [employeeId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  action    String   // e.g., "UPDATE_ATTENDANCE", "CREATE_EMPLOYEE"
+  userId    String?  // ID of the admin/user who performed the action
+  details   String?  // JSON string containing previous/new values or other info
+  createdAt DateTime @default(now())
+}
